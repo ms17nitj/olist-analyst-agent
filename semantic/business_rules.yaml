@@ -1,0 +1,43 @@
+# Olist business rules: metric definitions, join traps, date and location rules,
+# and limits of the data. Apply them to every query.
+
+business_rules:
+
+  metrics:
+    - name: revenue
+      rule: "Item revenue of delivered orders, by purchase month. Excludes freight."
+      sql: "SUM(order_items.price) WHERE orders.order_status = 'delivered' (join order_items to orders on order_id)"
+    - name: late_delivery_pct
+      rule: "Share of delivered orders that arrived after the promised date. Compare dates, not timestamps: the estimate has no time of day."
+      sql: "100.0 * AVG(DATE(order_delivered_customer_date) > DATE(order_estimated_delivery_date)) WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
+    - name: average_review_score
+      rule: "Average review score per order first, then across orders; group by the order's purchase month. Covers reviewed orders only."
+      sql: "AVG(per_order.score) FROM (SELECT order_id, AVG(review_score) AS score FROM reviews GROUP BY order_id) AS per_order"
+    - name: customers
+      rule: "Count real people, never customer_id."
+      sql: "COUNT(DISTINCT customers.customer_unique_id)"
+    - name: items_sold
+      rule: "Count item rows; there is no quantity column."
+      sql: "COUNT(*) FROM order_items"
+    - name: average_order_value
+      rule: "Revenue divided by the number of delivered orders it came from."
+      sql: "SUM(order_items.price) / COUNT(DISTINCT order_items.order_id) over delivered orders"
+    - name: delivery_days
+      rule: "Days from purchase to delivery."
+      sql: "julianday(order_delivered_customer_date) - julianday(order_purchase_timestamp)"
+
+  joins:
+    - "Never join order_items and order_payments directly: an order with 3 items and 2 payments becomes 6 rows. Aggregate each per order_id first, then join."
+    - "Joining reviews repeats orders that have several reviews: never SUM money after joining reviews; aggregate reviews per order_id first."
+
+  dates:
+    - "Month: strftime('%Y-%m', order_purchase_timestamp). Use strftime, DATE() and julianday(); SQLite has no DATE_TRUNC, EXTRACT or INTERVAL."
+    - "Full months of data run from 2017-01 to 2018-08. 2016 and 2018-09 to 2018-10 have only a handful of orders: leave them out of trends and say so."
+
+  locations_and_labels:
+    - "Customer location: group by customer_state, or by customer_city AND customer_state together (some city names exist in several states)."
+    - "Seller location: use seller_state only; seller_city is unreliable."
+    - "Show a NULL category as 'unknown': COALESCE(category, 'unknown')."
+
+  limits:
+    - "Only completed purchases are recorded: no page views, carts or visitors, so conversion questions cannot be answered. Say so instead of estimating."
