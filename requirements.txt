@@ -1,0 +1,19 @@
+# Agent
+langchain>=1.0
+langgraph>=1.0
+langchain-google-genai
+
+# Data
+pandas
+kagglehub
+pyyaml
+
+# Config
+python-dotenv
+
+# Notebooks
+ipykernel
+
+# Charts
+plotly>=6.0
+kaleido>=1.0
