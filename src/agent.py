@@ -9,6 +9,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from config import settings
 from prompts import build_analyst_system_prompt
 from tools import TOOLS
+from context import CONTEXT_MIDDLEWARE
 
 logger = logging.getLogger(__name__)
 
@@ -24,16 +25,17 @@ def create_analyst_agent() -> Any:
         rate_limiter=InMemoryRateLimiter(requests_per_second=0.2),
     )
 
-    middleware: list[AgentMiddleware[Any, Any]] = [
+    ANALYST_MIDDLEWARE: list[AgentMiddleware[Any, Any]] = [
         ModelCallLimitMiddleware(run_limit=settings.max_model_calls, exit_behavior="end"),
         TodoListMiddleware(),
+        *CONTEXT_MIDDLEWARE
     ]
 
     analyst_agent = create_agent(
         model=llm,
         tools=TOOLS,
         system_prompt=system_prompt,
-        middleware=middleware
+        middleware=ANALYST_MIDDLEWARE,
     )
 
     logger.info(
