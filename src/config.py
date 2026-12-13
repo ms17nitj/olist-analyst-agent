@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+from dataclasses import dataclass, field
+from urllib.parse import quote
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,8 +19,24 @@ class Settings:
     semantic_dir: Path = ROOT / "semantic"
     charts_dir: Path = ROOT / "outputs" / "charts"
 
+
+    # --- 2. Database ---
+    POSTGRES_USER =os.getenv("POSTGRES_USER")
+    POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
+    POSTGRES_DB = os.getenv("POSTGRES_DB")
+    POSTGRES_PORT =os.getenv("POSTGRES_PORT")
+    POSTGRES_HOST =os.getenv("POSTGRES_HOST")
+
+    @property
+    def db_url(self) -> str:
+        return (
+            f"postgresql://{self.POSTGRES_USER}:{quote(self.POSTGRES_PASSWORD)}"
+            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
     # --- 2. LLM Models ---
     llm_model: str = os.getenv("LLM_MODEL", "gemini-flash-lite-latest")
+    long_term_embedding_model = "gemini-embedding-001"
 
     # --- 3. Agent & Query Guardrails ---
     max_model_calls: int = 10
