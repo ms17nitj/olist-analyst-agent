@@ -3,6 +3,11 @@ langchain>=1.0
 langgraph>=1.0
 langchain-google-genai
 
+# Database / Memory
+langgraph-checkpoint-postgres
+psycopg[binary]
+psycopg-pool
+
 # Data
 pandas
 kagglehub
