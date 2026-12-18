@@ -9,20 +9,23 @@ from langchain.agents.middleware import (
 )
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langgraph.types import Command
 
 from config import settings
 from context import CONTEXT_MIDDLEWARE
 from memory import build_memory, recall, remember
 from prompts import build_analyst_system_prompt
-from tools import TOOLS
+from tools import TOOLS,ask_clarification
 from user_context import UserContext
 
 logger = logging.getLogger(__name__)
 
-def create_analyst_agent() -> Any:
+def create_analyst_agent(enable_human_in_loop: bool = True,
+                         with_memory: bool = True
+                        ) -> Any:
     """Builds and configures the analyst agent with production guardrails."""
 
-    system_prompt = build_analyst_system_prompt(with_memory = True)
+    system_prompt = build_analyst_system_prompt(with_memory = with_memory)
 
     llm = ChatGoogleGenerativeAI(
         model=settings.llm_model,
@@ -39,7 +42,14 @@ def create_analyst_agent() -> Any:
         *CONTEXT_MIDDLEWARE
     ]
 
-    all_tools = [*TOOLS, recall, remember]
+    # Base read-only analysis tools; optional memory and HITL tools are gated
+    # so automated eval runs stay stateless and never block on user input.
+    all_tools = [*TOOLS]
+    if with_memory:
+        all_tools.extend([recall, remember])
+    if enable_human_in_loop:
+        all_tools.append(ask_clarification)
+
     pool, checkpoints, store =build_memory()
     logger.info("Initialized PostgreSQL checkpointer and vector store")
 
@@ -51,6 +61,7 @@ def create_analyst_agent() -> Any:
         store=store,
         context_schema=UserContext,
         middleware=analyst_middleware,
+
     )
 
     logger.info("Initialized analyst_agent with model=%s and %d tools", settings.llm_model, len(all_tools))
@@ -61,15 +72,28 @@ def ask(
         agent,
         question: str,
         thread_id: str,
-        user_id:str|None
+        user_id:str|None,
         ) -> dict:
 
     """Run one question through an agent; returns the full state, including every message."""
 
-    config={"configurable": {"thread_id": thread_id}}
-
-    return agent.invoke(
+    result = agent.invoke(
         {"messages": [{"role": "user", "content": question}]},
-        config=config,
-        context = UserContext(user_id=user_id) if user_id else None
+        config={"configurable": {"thread_id": thread_id}},
+        context = UserContext(user_id=user_id) if user_id else None,
+        version="v2"
     )
+
+    if result.interrupts:
+
+        payload = result.interrupts[0].value
+        user_input = input(f"{payload['question']} {payload['options']}: ").strip()
+
+        result = agent.invoke(
+            Command(resume=user_input),
+            config={"configurable": {"thread_id": thread_id}},
+            context = UserContext(user_id=user_id) if user_id else None,
+            version="v2"
+            )
+
+    return result

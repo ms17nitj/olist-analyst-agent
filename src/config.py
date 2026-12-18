@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from dataclasses import dataclass, field
 from urllib.parse import quote
+import shutil
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,5 +61,21 @@ class Settings:
     @property
     def business_rules_path(self) -> Path:
         return self.semantic_dir / "business_rules.yaml"
+
+    # --- 5. Code Sandbox (run_python, §2.5) ---
+    docker_bin: str = (
+        os.getenv("DOCKER_BIN")
+        or shutil.which("docker")
+        or "/Applications/Docker.app/Contents/Resources/bin/docker"
+    )
+
+    sandbox_tmp_dir: Path = Path(os.getenv("SANDBOX_TMP_DIR", "/tmp/olist_sandboxes"))
+    sandbox_image: str = os.getenv("SANDBOX_IMAGE", "olist-python-sandbox:latest")
+    sandbox_timeout_sec: int = 30
+    max_output_chars: int = 4000
+
+    PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+    MAX_CHARTS = 5
+    MAX_CHART_BYTES = 5 * 1024 * 1024
 
 settings = Settings()
