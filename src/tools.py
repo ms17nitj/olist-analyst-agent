@@ -2,7 +2,7 @@ from contextlib import closing
 import json
 import sqlite3
 import time
-from typing import Annotated, Any, Literal,List
+from typing import Annotated, Any, List
 import uuid
 import tempfile
 import os
@@ -13,18 +13,10 @@ from pathlib import Path
 from langchain.tools import tool
 from langgraph.types import interrupt
 
-import pandas as pd
-import plotly.express as px
 from pydantic import Field
 
 from config import settings
 from sandbox import AVAILABLE_LIBS,PREAMBLE, _build_docker_cmd
-
-PLOTTERS = {
-    "line": px.line,
-    "bar": px.bar,
-    "scatter": px.scatter,
-}
 
 def _query_rows(query: str, max_rows=10000) -> tuple[list[str], list[tuple], bool]:
     """Run one read-only SELECT with a timeout and a row cap.
@@ -91,95 +83,6 @@ def run_sql(
 
     return json.dumps({"rows": data, "truncated": truncated, "note": note}, default=str)
 
-
-@tool
-def create_chart(
-    query: Annotated[
-        str,
-        Field(
-            description="One SQLite SELECT (or WITH … SELECT) query returning the data to plot."
-        ),
-    ],
-    chart_type: Annotated[
-        Literal["line", "bar", "scatter"],
-        Field(
-            description="'line': trend over time; 'bar': compare categories; 'scatter': correlation between two numeric columns."
-        ),
-    ],
-    title: Annotated[
-        str,
-        Field(
-            description="Short title with units, e.g. 'Monthly revenue, 2017 (BRL)'."
-        ),
-    ],
-    x_col: Annotated[str, Field(description="Column for the x-axis")],
-    y_col: Annotated[str, Field(description="Column for the y-axis (numeric).")],
-) -> str:
-    """
-    Run one read-only SELECT query and save the result as an interactive HTML chart.
-    Use when visualizing trends over time, comparing 5+ categories, or showing correlations,rather than returning a plain table.
-    Aggregate data in SQL first (e.g., GROUP BY month).Returns the saved HTML file path and row count, not raw rows.
-    """
-
-    # Execute the query and get the data
-    try:
-        columns, rows, truncated = _query_rows(query, max_rows=settings.chart_max_rows)
-    except sqlite3.Error as e:
-        if getattr(e, "sqlite_errorname", None) == "SQLITE_INTERRUPT":
-            return json.dumps(
-                {
-                    "error": f"Query timed out after {settings.query_timeout_sec}s. Add filters or aggregate in SQL."
-                }
-            )
-        return json.dumps({"error": f"SQL error: {e}"})
-
-    # Check 1: Enforce row cap
-    if truncated:
-        return json.dumps(
-            {
-                "error": f"More than {settings.chart_max_rows:,} rows. Aggregate in SQL first."
-            }
-        )
-
-    # Check 2: Ensure query returned data
-    if not rows:
-        return json.dumps(
-            {"error": "No rows returned. Check filters and exact stored values."}
-        )
-
-    # Check 3: Verify required columns exist in result
-    missing_cols = [c for c in (x_col, y_col) if c not in columns]
-    if missing_cols:
-        return json.dumps(
-            {
-                "error": f"Columns not found: {missing_cols}. Available columns: {columns}"
-            }
-        )
-
-    # Check 4: Ensure y_col is numeric
-    data = pd.DataFrame(rows, columns=columns)
-    if not pd.api.types.is_numeric_dtype(data[y_col]):
-        return json.dumps({"error": f"y_col '{y_col}' must be numeric."})
-
-    try:
-        # Create chart
-        fig = PLOTTERS[chart_type](data, x=x_col, y=y_col, title=title)
-
-        # save chart to disk
-        settings.charts_dir.mkdir(parents=True, exist_ok=True)
-        chart_path = (
-            settings.charts_dir
-            / f"chart_{chart_type}_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.html"
-        )
-
-        fig.write_html(chart_path, include_plotlyjs="cdn")
-
-    except Exception as e:
-        return json.dumps({"error": f"Chart error: {e}"})
-
-    return json.dumps(
-        {"status": "ok", "chart_path": str(chart_path), "rows_plotted": len(data)}
-    )
 
 @tool
 def ask_clarification(
@@ -317,4 +220,4 @@ def run_python(code: str) -> str:
 
         return "\n".join(parts) or "Script finished with no output. Remember to print() your results."
 
-TOOLS = [run_sql, create_chart,run_python]
+TOOLS = [run_sql, run_python]
