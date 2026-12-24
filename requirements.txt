@@ -9,9 +9,9 @@ psycopg[binary]
 psycopg-pool
 
 # Data
-pandas
 kagglehub
 pyyaml
+pandas
 
 # Config
 python-dotenv
