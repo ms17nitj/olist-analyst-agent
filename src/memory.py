@@ -15,6 +15,12 @@ from user_context import UserContext
 
 logger = logging.getLogger(__name__)
 
+def _generate_memory_key(text: str) -> str:
+    """Generate a deterministic blake2b key from whitespace-normalized text."""
+    normalized_text = " ".join(text.strip().lower().split())
+    return hashlib.blake2b(normalized_text.encode("utf-8"), digest_size=16).hexdigest()
+
+
 def build_memory() -> tuple[ConnectionPool[Connection[DictRow]], PostgresSaver, PostgresStore]:
 
     """
@@ -44,7 +50,7 @@ def build_memory() -> tuple[ConnectionPool[Connection[DictRow]], PostgresSaver, 
 
         # 2. Long-Term Memory (Cross-thread semantic vector store)
         embedding_model = GoogleGenerativeAIEmbeddings(
-            model=settings.long_term_embedding_model,
+            model=settings.embedding_model,
             output_dimensionality=768
         )
 
@@ -65,10 +71,6 @@ def build_memory() -> tuple[ConnectionPool[Connection[DictRow]], PostgresSaver, 
 
     return pool, checkpoints, store
 
-def generate_memory_key(text: str) -> str:
-    """Generate a deterministic blake2b key from whitespace-normalized text."""
-    normalized_text = " ".join(text.strip().lower().split())
-    return hashlib.blake2b(normalized_text.encode("utf-8"), digest_size=16).hexdigest()
 
 @tool
 def remember(
@@ -83,18 +85,18 @@ def remember(
     ],
     runtime: ToolRuntime[UserContext],
 ) -> str:
-    """Save or delete a lasting preference the user stated for future conversations, e.g. "always include freight in revenue". Not for one-off requests about the current question."""
+    """
+    Save or delete a lasting preference the user stated for future conversations,
+    e.g. "always include freight in revenue". Not for one-off requests about the current question.
+    """
 
     if not (user_id := getattr(runtime.context, "user_id", None)):
         return "Memory unavailable for anonymous sessions."
-
     if not (clean_content := (content or "").strip()):
         return "No content provided to save or delete."
-
     store = runtime.store
     if store is None:
         return "Memory is not configured for this agent."
-
     namespace = ("memories", user_id)
 
     # Search only active memories so soft-deleted entries do not interfere
@@ -109,10 +111,8 @@ def remember(
     if top_match is not None and (top_match.score is None or top_match.score < 0.90):
         top_match = None
 
-
     if action == "save":
-        new_key = generate_memory_key(clean_content)
-
+        new_key = _generate_memory_key(clean_content)
         # Remove old key only when a different key holds a semantically duplicate/outdated memory
         if top_match is not None and top_match.key != new_key:
             store.delete(namespace=namespace, key=top_match.key)
@@ -134,17 +134,16 @@ def remember(
                 index=False,
             )
             return f"Deleted memory: {top_match.value['Text']}"
-
         return f"Memory not found: {clean_content}"
-
     else:
         return f"Unsupported action: {action}"
 
+
 @tool
 def recall(
-    query: Annotated[str,
-                     "Targeted search phrase describing the user preference, metric definition, or table rule to look up.",]
-                     ,
+    query: Annotated[
+        str,
+        "Targeted search phrase describing the user preference, metric definition, or table rule to look up.",],
     runtime: ToolRuntime[UserContext]
     ):
 

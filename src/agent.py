@@ -9,7 +9,7 @@ from langchain.agents.middleware import (
 )
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langgraph.types import Command
+from langgraph.types import Command,GraphOutput
 
 from config import settings
 from context import CONTEXT_MIDDLEWARE
@@ -28,7 +28,7 @@ def create_analyst_agent(enable_human_in_loop: bool = True,
     system_prompt = build_analyst_system_prompt(with_memory = with_memory)
 
     llm = ChatGoogleGenerativeAI(
-        model=settings.llm_model,
+        model=settings.agent_model,
         temperature=0,
         rate_limiter=InMemoryRateLimiter(requests_per_second=0.2),
     )
@@ -64,7 +64,11 @@ def create_analyst_agent(enable_human_in_loop: bool = True,
 
     )
 
-    logger.info("Initialized analyst_agent with model=%s and %d tools", settings.llm_model, len(all_tools))
+    logger.info(
+        "Initialized analyst_agent with model=%s and %d tools",
+        settings.agent_model,
+        len(all_tools)
+        )
 
     return analyst_agent, pool
 
@@ -73,7 +77,7 @@ def ask(
         question: str,
         thread_id: str,
         user_id:str|None,
-        ) -> dict:
+        ) -> GraphOutput:
 
     """Run one question through an agent; returns the full state, including every message."""
 
