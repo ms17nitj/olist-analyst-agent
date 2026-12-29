@@ -18,6 +18,7 @@ from pydantic import Field
 from config import settings
 from sandbox import AVAILABLE_LIBS,PREAMBLE, _build_docker_cmd
 
+
 def _query_rows(query: str, max_rows=10000) -> tuple[list[str], list[tuple], bool]:
     """Run one read-only SELECT with a timeout and a row cap.
 
@@ -118,9 +119,13 @@ def ask_clarification(
 
 
 def _collect_charts(workdir: Path, output_dir: Path) -> tuple[list[Path], list[str]]:
-    """Copy PNG charts the script saved in workdir to output_dir, before workdir is deleted.
+    """
+    Copy valid PNG charts from workdir to output_dir before cleanup.
 
-    The files were written by model-written code, so treat them as untrusted:skip symlinks and non-files, accept real PNGs only, cap size and count and use our own file names. Returns (saved paths, notes about skipped files).
+    Treats script outputs as untrusted: skips symlinks, non-files, oversized files, and non-PNGs,
+    caps total count, and assigns generated filenames.
+
+    Returns (saved_paths, skip_notes).
     """
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -128,18 +133,23 @@ def _collect_charts(workdir: Path, output_dir: Path) -> tuple[list[Path], list[s
     skipped: list[str] = []
 
     for path in sorted(workdir.glob("*.png")):
-
         if len(saved) >= settings.MAX_CHARTS:
             skipped.append(f"{path.name}: more than {settings.MAX_CHARTS} charts")
             continue
 
-        # check file vaild png
-        if path.is_symlink() or not path.is_file():   # a symlink could point at a host file such as .env
+        # A symlink could point to a host file such as .env
+        if path.is_symlink() or not path.is_file():
             skipped.append(f"{path.name}: not a regular file")
             continue
 
-        if path.stat().st_size > settings.MAX_CHART_BYTES:
-            skipped.append(f"{path.name}: larger than {settings.MAX_CHART_BYTES // (1024 * 1024)} MB")
+        size = path.stat().st_size
+        if size == 0:
+            skipped.append(f"{path.name}: empty file")
+            continue
+
+        if size > settings.MAX_CHART_BYTES:
+            max_mb = settings.MAX_CHART_BYTES // (1024 * 1024)
+            skipped.append(f"{path.name}: larger than {max_mb} MB")
             continue
 
         with path.open("rb") as f:
@@ -147,32 +157,35 @@ def _collect_charts(workdir: Path, output_dir: Path) -> tuple[list[Path], list[s
                 skipped.append(f"{path.name}: not a PNG image")
                 continue
 
-        dest = (
-            settings.charts_dir
-            / f"chart_python_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{path.suffix}"
-        )
-
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        dest = output_dir / f"chart_python_{timestamp}_{uuid.uuid4().hex[:6]}.png"
         dest.write_bytes(path.read_bytes())
         saved.append(dest)
 
     return saved,skipped
 
+
 @tool
 def run_python(code: str) -> str:
-    """
-    Run Python in an isolated Docker sandbox (no internet) for statistics,complex transformations, or custom charts on the Olist SQLite database.
+    """Run Python in an isolated Docker sandbox (no internet) on Olist SQLite.
+    Use for statistics, complex transformations, or custom charts.
 
     Pre-loaded: `conn` (read-only sqlite3), `pd`, `np`, `stats` (scipy), `plt`.
     Libraries: pandas, numpy, scipy, matplotlib only (no others can be installed).
 
-    Use `run_sql` for simple lookups. Filter/aggregate in SQL first, `print()` final results, and save plots as `.png` in the current directory (e.g. `plt.savefig("chart.png")`).
+    Use `run_sql` for simple lookups. Filter/aggregate in SQL first, `print()`
+    final results, and save plots as `.png` in the current directory
+    (e.g., `plt.savefig("chart.png")`).
     """
 
     run_id = uuid.uuid4().hex[:12]
     container_name = f"olist_py_{run_id}"
     settings.sandbox_tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(suffix=f"py_sandbox_{run_id}_",dir=settings.sandbox_tmp_dir) as tmp:
+    with tempfile.TemporaryDirectory(
+        suffix=f"py_sandbox_{run_id}_",
+        dir=settings.sandbox_tmp_dir
+        ) as tmp:
         workdir =Path(tmp)
         os.chmod(workdir, 0o777)  # Allow container user (65534:65534) to write charts
         (workdir / "analysis.py").write_text(PREAMBLE, encoding="utf-8")
@@ -186,27 +199,24 @@ def run_python(code: str) -> str:
                 timeout=settings.sandbox_timeout_sec,
                 env={"PATH": os.environ.get("PATH", "")},
             )
-
         except subprocess.TimeoutExpired:
-            subprocess.run([settings.docker_bin, "rm", "-f", container_name], capture_output=True)
-
+            subprocess.run(
+                [settings.docker_bin, "rm", "-f", container_name],
+                capture_output=True)
             return (
                     f"Execution timed out after {settings.sandbox_timeout_sec}s. "
                     "Filter or aggregate more data in SQL before processing in Python."
                 )
 
         if proc.returncode != 0:
-            err =proc.stderr.strip()[-settings.max_output_chars:]
-
-
+            err = proc.stderr.strip()[-settings.max_output_chars :]
             if "ModuleNotFoundError" in err:
                 err += (
-                        "\n\nHint: Network access is disabled in the sandbox, so packages cannot be installed. "
-                        f"Available libraries: {AVAILABLE_LIBS}. Rewrite your script using these."
-                    )
-
+                    "\n\nHint: Network access is disabled in the sandbox, so packages "
+                    f"cannot be installed. Available libraries: {AVAILABLE_LIBS}. "
+                    "Rewrite your script using these."
+                )
             return f"Python execution error (fix the script and retry):\n{err}"
-
 
         stdout = proc.stdout.strip()[:settings.max_output_chars]
         saved,skipped  = _collect_charts(workdir, settings.charts_dir)
@@ -214,10 +224,12 @@ def run_python(code: str) -> str:
         parts = [stdout] if stdout else []
         if saved:
             parts.append("Saved charts: " + ", ".join(str(p) for p in saved))
-
         if skipped:
             parts.append("Not saved: " + "; ".join(skipped))
 
-        return "\n".join(parts) or "Script finished with no output. Remember to print() your results."
+    return (
+            "\n".join(parts)
+            or "Script finished with no output. Remember to print() your results."
+        )
 
 TOOLS = [run_sql, run_python]

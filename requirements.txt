@@ -1,24 +1,23 @@
-# Agent
+# Core agent
 langchain>=1.0
 langgraph>=1.0
 langchain-google-genai
 
-# Database / Memory
+# Database & memory
 langgraph-checkpoint-postgres
 psycopg[binary]
 psycopg-pool
 
-# Data
-kagglehub
-pyyaml
+# Data loading
 pandas
+kagglehub
 
-# Config
+# Config & utilities
 python-dotenv
+pyyaml
 
-# Notebooks
+# Evals & tracking
+mlflow==3.19.0
+
+# Notebooks (dev)
 ipykernel
-
-# Charts
-plotly>=6.0
-kaleido>=1.0

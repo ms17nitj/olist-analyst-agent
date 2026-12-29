@@ -20,7 +20,6 @@ class Settings:
     semantic_dir: Path = ROOT / "semantic"
     charts_dir: Path = ROOT / "outputs" / "charts"
 
-
     # --- 2. Database ---
     POSTGRES_USER =os.getenv("POSTGRES_USER")
     POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
@@ -36,8 +35,9 @@ class Settings:
         )
 
     # --- 2. LLM Models ---
-    llm_model: str = os.getenv("LLM_MODEL", "gemini-flash-lite-latest")
-    long_term_embedding_model = "gemini-embedding-001"
+    agent_model: str = "gemini-flash-lite-latest"
+    judge_model: str = "gemini-3.7-flash"
+    embedding_model: str = "gemini-embedding-001"
 
     # --- 3. Agent & Query Guardrails ---
     max_model_calls: int = 10
@@ -77,5 +77,10 @@ class Settings:
     PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
     MAX_CHARTS = 5
     MAX_CHART_BYTES = 5 * 1024 * 1024
+
+    # --- MLflow tracking (local, git-ignored) ---
+    mlflow_dir: Path = ROOT / "mlflow"
+    mlflow_app_experiment: str = "olist-analyst-app"
+    mlflow_eval_experiment: str = "olist-analyst-evals"
 
 settings = Settings()
